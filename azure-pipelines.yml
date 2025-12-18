@@ -1,0 +1,102 @@
+trigger: 
+- main
+- feature/*
+
+pool: Default
+
+variables:
+- name: WRKDIR
+  value: $(System.DefaultWorkingDirectory)/environments/Dev
+
+stages: 
+- stage: init
+  displayName: terraform install and init
+  jobs:
+      - job: terraform
+        steps:
+          - task: TerraformInstaller@1
+            inputs:
+              terraformVersion: 'latest'  
+          - task: TerraformTask@5
+            inputs:
+              provider: 'azurerm'
+              command: 'init'
+              workingDirectory: '$(WRKDIR)'
+              commandOptions: '-reconfigure'
+              backendServiceArm: 'GMC_service_connection'
+              backendAzureRmResourceGroupName: 'rajat-Rg1'
+              backendAzureRmStorageAccountName: 'backendraj1'
+              backendAzureRmContainerName: 'rajcontainer'
+              backendAzureRmKey: 'terraform.tfstate'
+- stage: scanning
+  displayName: scanning code
+  dependsOn: init
+  jobs:
+    - job: infra_scanning
+      steps:
+        - task: PowerShell@2
+          continueOnError: true
+          displayName: Checkov
+          inputs:
+            targetType: 'inline'
+            script: 'checkov -d . -o junitxml | Out-File -Encoding utf8 checkov-report.xml ; exit 0'
+        - task: PublishTestResults@2
+          displayName: Checkov-Report
+          inputs:
+            testResultsFormat: 'JUnit'
+            testResultsFiles: 'checkov-report.xml'
+        - task: PowerShell@2
+          continueOnError: true
+          displayName: Tflint
+          inputs:
+            targetType: 'inline'
+            script: 'tflint --recursive --format junit | Out-File -Encoding utf8 tflint-report.xml ; exit 0'
+        - task: PublishTestResults@2
+          displayName: Tflint-Report
+          inputs:
+            testResultsFormat: 'JUnit'
+            testResultsFiles: 'tflint-report.xml'
+        - task: tfsec@1
+          displayName: Tfsec
+          inputs:
+            version: 'v1.26.0'
+            debug: true
+            dir: '$(System.DefaultWorkingDirectory)'
+
+- stage: 
+  displayName: terraform plan
+  jobs:
+    - job: 
+      steps:
+      - template: templates/temp.yaml
+      - task: TerraformTask@5
+        displayName: Terraform Plan
+        inputs:
+          provider: 'azurerm'
+          command: 'plan'
+          workingDirectory: '$(WRKDIR)'
+          environmentServiceNameAzureRM: 'GMC_service_connection'
+- stage: 
+  displayName: Manual validation
+  jobs:
+    - job: 
+      pool: server
+      steps:
+        - task: ManualValidation@1
+          inputs:
+            notifyUsers: 'rajatmahley1@outlook.com'
+            approvers: 'rajatmahley1@outlook.com'
+- stage: 
+  displayName: Terraform apply
+  jobs:
+    - job: 
+      condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+      steps:
+        - template: templates/temp.yaml
+        - task: TerraformTask@5
+          displayName: Terraform Apply
+          inputs:
+            provider: 'azurerm'
+            command: 'apply'
+            workingDirectory: '$(WRKDIR)'
+            environmentServiceNameAzureRM: 'GMC_service_connection'
